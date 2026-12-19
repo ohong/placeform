@@ -58,6 +58,7 @@ export default function FilmPanel({
     [catalog, setCatalog] = useState<Catalog | null>(null),
     [jobs, setJobs] = useState<VideoJob[]>([]),
     [hydrated, setHydrated] = useState(false),
+    [storageError, setStorageError] = useState(''),
     [preview, setPreview] = useState(''),
     [firstURL, setFirstURL] = useState(''),
     [lastURL, setLastURL] = useState(''),
@@ -78,13 +79,21 @@ export default function FilmPanel({
       const v = JSON.parse(
         localStorage.getItem('placeform-video-jobs') || '[]',
       );
-      if (Array.isArray(v)) setJobs(v);
-    } catch {}
-    setHydrated(true);
+      if (!Array.isArray(v)) throw new Error('Invalid video job history.');
+      setJobs(v);
+      setHydrated(true);
+    } catch {
+      setStorageError('Saved video jobs could not be loaded. Reopen Film to retry.');
+    }
   }, []);
   useEffect(() => {
-    if (hydrated)
+    if (!hydrated) return;
+    try {
       localStorage.setItem('placeform-video-jobs', JSON.stringify(jobs));
+      setStorageError('');
+    } catch {
+      setStorageError('Video jobs could not be saved. Keep Film open and copy your job ID.');
+    }
   }, [jobs, hydrated]);
   useEffect(() => {
     setPrompt(
@@ -96,11 +105,13 @@ export default function FilmPanel({
     setLastURL('');
     setShowPrepared(false);
     setPreview('');
+    let current = true;
     loadMedia(`${spec.id}:${spec.revision}:${shot.id}`)
       .then((blob) => {
-        if (blob) setPreview(URL.createObjectURL(blob));
+        if (current && blob) setPreview(URL.createObjectURL(blob));
       })
       .catch(() => {});
+    return () => { current = false; };
   }, [
     selected,
     spec.id,
@@ -110,13 +121,15 @@ export default function FilmPanel({
     shot.seconds,
     shot.id,
   ]);
-  useEffect(() => {
-    return () => {
-      if (firstURL.startsWith('blob:')) URL.revokeObjectURL(firstURL);
-      if (lastURL.startsWith('blob:')) URL.revokeObjectURL(lastURL);
-      if (preview.startsWith('blob:')) URL.revokeObjectURL(preview);
-    };
-  }, [firstURL, lastURL, preview]);
+  useEffect(() => () => {
+    if (firstURL.startsWith('blob:')) URL.revokeObjectURL(firstURL);
+  }, [firstURL]);
+  useEffect(() => () => {
+    if (lastURL.startsWith('blob:')) URL.revokeObjectURL(lastURL);
+  }, [lastURL]);
+  useEffect(() => () => {
+    if (preview.startsWith('blob:')) URL.revokeObjectURL(preview);
+  }, [preview]);
   useEffect(() => {
     if (!hydrated) return;
     const active = jobs.filter(
@@ -338,7 +351,6 @@ export default function FilmPanel({
             className="outline-button"
             onClick={() => {
               setShowPrepared(!showPrepared);
-              setPreview('');
             }}
           >
             <Film size={16} />
@@ -409,6 +421,7 @@ export default function FilmPanel({
             <button
               className={selected === i ? 'selected' : ''}
               key={sh.id}
+              disabled={!!busy}
               onClick={() => {
                 setSelected(i);
                 api?.play();
@@ -489,6 +502,7 @@ export default function FilmPanel({
                   <span className="job-status">
                     {job.status.replaceAll('_', ' ')}
                   </span>
+                  {storageError && <small>{job.id}</small>}
                   {job.cost && (
                     <small>
                       {Number(job.cost).toFixed(2)}{' '}
@@ -643,9 +657,10 @@ export default function FilmPanel({
         >
           <RefreshCw size={14} /> Verify live model & price
         </button>
+        {storageError && <p role="alert">{storageError}</p>}
         <button
           className="accent-button"
-          disabled={!price || !firstURL || !!busy || prompt.length < 8}
+          disabled={!hydrated || !!storageError || !price || !firstURL || !!busy || prompt.length < 8}
           onClick={() => guarded('Submitting to AIand…', submit)}
         >
           Generate ·{' '}

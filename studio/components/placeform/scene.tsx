@@ -389,10 +389,12 @@ function Model({
         ),
       }),
       play: (shot) => {
+        if (animation.current?.done) return;
         moving.current = false;
         animation.current = shot ? { shot, start: performance.now() } : null;
       },
       record: async (shot, onProgress) => {
+        if (animation.current?.done) throw new Error('A recording is already in progress.');
         if (!('MediaRecorder' in window))
           throw new Error(
             'Video capture is unavailable in this browser. Export reference frames instead.',

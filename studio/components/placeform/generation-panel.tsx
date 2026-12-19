@@ -72,6 +72,7 @@ export default function GenerationPanel({
     [prompt, setPrompt] = useState(''),
     [jobs, setJobs] = useState<SavedJob[]>([]),
     [loaded, setLoaded] = useState(false),
+    [historyError, setHistoryError] = useState(false),
     [submitting, setSubmitting] = useState(false),
     [batch, setBatch] = useState(false),
     [error, setError] = useState(''),
@@ -80,6 +81,7 @@ export default function GenerationPanel({
     );
   const state = useRef({ spec, connection, provider, jobs });
   state.current = { spec, connection, provider, jobs };
+  const canStart = loaded && (provider === 'codex' ? connection.available : api);
   const submissionLock = useRef(false);
   const inFlight = useRef(false),
     requestKey = useRef(0),
@@ -106,11 +108,12 @@ export default function GenerationPanel({
       .then(async (blob) => {
         if (blob) {
           const rows = JSON.parse(await blob.text());
-          if (Array.isArray(rows)) setJobs(rows);
+          if (!Array.isArray(rows)) throw new Error('Invalid saved job list.');
+          setJobs(rows);
         }
+        setLoaded(true);
       })
-      .catch(() => setError('Saved jobs could not be loaded.'))
-      .finally(() => setLoaded(true));
+      .catch(() => setHistoryError(true));
   }, []);
   useEffect(() => {
     if (request && request.key !== requestKey.current) {
@@ -200,7 +203,7 @@ export default function GenerationPanel({
     concept: ConceptId = selected,
     customPrompt = prompt,
   ) {
-    if (submissionLock.current) return false;
+    if (!canStart || submissionLock.current) return false;
     submissionLock.current = true;
     setSubmitting(true);
     setError('');
@@ -461,8 +464,7 @@ export default function GenerationPanel({
               disabled={
                 batch ||
                 submitting ||
-                !loaded ||
-                (provider === 'codex' ? !connection.available : !api) ||
+                !canStart ||
                 (kind === 'concepts' && !spec.researchReady)
               }
               onClick={() => void start()}
@@ -484,6 +486,7 @@ export default function GenerationPanel({
                 disabled={
                   batch ||
                   submitting ||
+                  !canStart ||
                   running > 0 ||
                   Object.keys(spec.assets).length === 4
                 }
@@ -499,6 +502,7 @@ export default function GenerationPanel({
                   disabled={
                     batch ||
                     submitting ||
+                    !canStart ||
                     relevant.some(
                       (j) =>
                         j.kind === 'image' &&
@@ -520,6 +524,11 @@ export default function GenerationPanel({
                 </button>
               ))}
             </div>
+          )}
+          {historyError && (
+            <p role="alert" className="inline-warning">
+              Saved jobs could not be loaded. Reload the studio before starting a new job.
+            </p>
           )}
           {error && (
             <p role="alert" className="inline-warning">
@@ -655,7 +664,7 @@ export default function GenerationPanel({
                 {(job.status === 'failed' || job.status === 'cancelled') && (
                   <button
                     className="outline-button"
-                    disabled={batch || submitting}
+                    disabled={!canStart || batch || submitting}
                     onClick={() =>
                       void start(job.kind, job.concept, job.prompt)
                     }

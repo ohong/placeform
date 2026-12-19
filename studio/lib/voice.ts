@@ -81,6 +81,7 @@ export async function connectVoice(
         onState('listening');
       if (ev.type === 'error') {
         onMessage(ev.error?.message || 'Voice provider error.');
+        stop();
         onState('error');
       }
       if (
