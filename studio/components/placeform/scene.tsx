@@ -160,7 +160,6 @@ function Model({
       done?: () => void;
     } | null>(null),
     moving = useRef(true),
-    captureBusy = useRef(false),
     keys = useRef(new Set<string>());
   const targetPose = useRef(cameraPose(spec, spec.view));
   useEffect(() => () => disposeArchitecture(group), [group]);
@@ -207,7 +206,6 @@ function Model({
     controls.current?.update();
   };
   useFrame((_, dt) => {
-    if (captureBusy.current) return;
     const a = animation.current;
     if (a) {
       const t = Math.min(
@@ -263,12 +261,24 @@ function Model({
     }
   });
   useEffect(() => {
+    // An export can outlive the revision that published this scene API.
+    let active = true;
+    function assertCurrent() {
+      if (
+        !active ||
+        !gl.domElement.isConnected ||
+        gl.getContext().isContextLost()
+      )
+        throw new Error(
+          'The model changed or is unavailable. Wait for it to load, then try again.',
+        );
+    }
     async function captureAt(
       position: THREE.Vector3,
       target: THREE.Vector3,
       hour = spec.hour,
     ) {
-      captureBusy.current = true;
+      assertCurrent();
       const oldPos = camera.position.clone(),
         oldTarget = controls.current?.target.clone() || new THREE.Vector3(),
         size = gl.getSize(new THREE.Vector2()),
@@ -300,6 +310,7 @@ function Model({
             )
               glowing.set(m, m.emissiveIntensity);
       });
+      let encoding: Promise<Blob>;
       try {
         const dusk = hour >= 18;
         scene.background = new THREE.Color(dusk ? '#495362' : '#d4d9d4');
@@ -322,7 +333,8 @@ function Model({
         (camera as THREE.PerspectiveCamera).updateProjectionMatrix();
         setPose(position, target);
         gl.render(scene, camera);
-        const blob = await new Promise<Blob>((resolve, reject) =>
+        // toBlob snapshots the canvas now. Restore the live view before yielding.
+        encoding = new Promise<Blob>((resolve, reject) =>
           gl.domElement.toBlob(
             (b) =>
               b
@@ -331,7 +343,6 @@ function Model({
             'image/png',
           ),
         );
-        return blob;
       } finally {
         gl.setPixelRatio(ratio);
         gl.setSize(size.x, size.y, false);
@@ -351,8 +362,10 @@ function Model({
           hemi.intensity = oldHemiIntensity!;
         }
         for (const [m, value] of glowing) m.emissiveIntensity = value;
-        captureBusy.current = false;
       }
+      const blob = await encoding;
+      assertCurrent();
+      return blob;
     }
     const api: SceneAPI = {
       reset: () => {
@@ -363,16 +376,16 @@ function Model({
         const p = cameraPose(spec, view);
         return captureAt(p.position, p.target, hour);
       },
-      glb: () =>
-        new Promise((resolve, reject) => {
-          group.updateMatrixWorld(true);
-          new GLTFExporter().parse(
-            group,
-            (result) => resolve(result as ArrayBuffer),
-            reject,
-            { binary: true, onlyVisible: true },
-          );
-        }),
+      glb: async () => {
+        assertCurrent();
+        group.updateMatrixWorld(true);
+        const result = await new GLTFExporter().parseAsync(group, {
+          binary: true,
+          onlyVisible: true,
+        });
+        assertCurrent();
+        return result as ArrayBuffer;
+      },
       frames: async (shot) => ({
         first: await captureAt(
           new THREE.Vector3(...shot.from),
@@ -444,6 +457,9 @@ function Model({
       },
     };
     apiRef(api);
+    return () => {
+      active = false;
+    };
   }, [spec, group, gl, scene, camera, apiRef]);
   function click(e: ThreeEvent<MouseEvent>) {
     e.stopPropagation();

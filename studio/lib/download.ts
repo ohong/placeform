@@ -1,3 +1,15 @@
+export async function createZip() {
+  try {
+    const { default: JSZip } = await import('jszip');
+    return new JSZip();
+  } catch (cause) {
+    throw new Error(
+      'ZIP export could not load. Save your project JSON, then reload and try again.',
+      { cause },
+    );
+  }
+}
+
 export function download(
   data: BlobPart | Blob,
   name: string,
