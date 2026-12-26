@@ -293,7 +293,7 @@ svg {
   min-height: 380px;
   height: 52vh;
   max-height: 600px;
-  background: #e3e5df;
+  background: #e3e5df center / cover no-repeat;
   overflow: hidden;
   border-radius: 5px;
 }
