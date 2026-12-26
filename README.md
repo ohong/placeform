@@ -8,4 +8,4 @@ npm ci
 npm run dev -- --host 0.0.0.0 --port 3001
 ```
 
-The prepared Portland demonstration works without API keys. See the studio README for optional OpenAI voice and AIand video connections, exports, research handoffs, and validation.
+Open http://localhost:3001, choose a Presidio concept and select **View in 3D**. The four images and models are bundled. No API keys are needed. See the [studio guide](studio/README.md) to export a study, reopen a backup or connect optional voice and film services.
