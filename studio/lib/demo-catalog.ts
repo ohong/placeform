@@ -72,6 +72,9 @@ export const demoConcepts = [
 export function demoConcept(id: ConceptId) {
   return demoConcepts.find((c) => c.id === id)!;
 }
+export function demoThumbnail(id: ConceptId) {
+  return `/assets/hackathon/${id}-thumb.webp`;
+}
 export function fixedDemoSpec(
   s: BuildingSpec,
   id: ConceptId = s.concept,
