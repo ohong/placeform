@@ -1,4 +1,36 @@
-import type { BuildingSpec, SavedState } from './spec';
+import { DEMO_PROJECT_ID, fixedDemoSpec } from './demo-catalog';
+import { validSpec, type BuildingSpec, type SavedState } from './spec';
+
+export function parseDemoBackup(text: string) {
+  let project: unknown;
+  try {
+    project = JSON.parse(text);
+  } catch {
+    throw new Error(
+      'Choose the project JSON file. Extract it first if it’s in a review ZIP.',
+    );
+  }
+  if (
+    !validSpec(project) ||
+    !Number.isSafeInteger(project.revision) ||
+    project.revision === Number.MAX_SAFE_INTEGER ||
+    !Array.isArray(project.site.polygon.geometry.coordinates) ||
+    project.site.polygon.geometry.coordinates.length !== 1
+  )
+    throw new Error(
+      'This file is not a valid Placeform project specification.',
+    );
+  if (
+    project.id !== DEMO_PROJECT_ID ||
+    Object.keys(project.assets).length ||
+    project.locks.length
+  )
+    throw new Error(
+      'This studio opens only backups from the four-concept Presidio demo.',
+    );
+  return fixedDemoSpec(project);
+}
+
 type ProjectStore = {
   active?: string;
   projects: SavedState[];

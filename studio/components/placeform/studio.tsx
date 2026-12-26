@@ -4,6 +4,7 @@ import {
   demoConcept,
   demoConcepts,
   fixedDemoSpec,
+  DEMO_PROJECT_ID,
   DEMO_STORAGE_KEY,
 } from '@/lib/demo-catalog';
 // Imperative browser engines and persisted external sessions are intentionally outside React Compiler.
@@ -76,6 +77,7 @@ import {
   encodeProjects,
   decodeProjects,
   importedImage,
+  parseDemoBackup,
 } from '@/lib/persistence';
 import {
   connectVoice,
@@ -183,15 +185,19 @@ export default function Studio() {
     [voiceMessages, setVoiceMessages] = useState<
       { role: string; text: string }[]
     >([]),
-    [draftImport, setDraftImport] = useState<{
-      kind: string;
-      data: unknown;
-      title: string;
-    } | null>(null),
+    [backupError, setBackupError] = useState(''),
+    [draftImport, setDraftImport] = useState<
+      | { kind: 'project'; data: BuildingSpec; title: string }
+      | { kind: 'image' | 'research'; data: unknown; title: string }
+      | null
+    >(null),
     [, setCustomSources] = useState<typeof sources>([]);
+  const backup = draftImport?.kind === 'project' ? draftImport.data : null;
+  const projectPicker = useRef<HTMLInputElement>(null);
   const dialogOpener = useRef<HTMLElement | null>(null);
   function openDialog(value: typeof dialog) {
     dialogOpener.current = document.activeElement as HTMLElement;
+    setBackupError('');
     setDialog(value);
   }
   const projectWrites = useRef(Promise.resolve());
@@ -356,11 +362,13 @@ export default function Studio() {
       setElement(undefined);
     }
     if (
+      next.revision <= old.revision &&
       JSON.stringify({ ...old, revision: 0 }) ===
-      JSON.stringify({ ...next, revision: 0 })
+        JSON.stringify({ ...next, revision: 0 })
     )
       return;
-    const n = { ...next, revision: nextRevision() };
+    // A newer portable backup keeps its revision. Older revisions branch locally.
+    const n = { ...next, revision: Math.max(next.revision, nextRevision()) };
     setPast((p) => [...p, clone(old)].slice(-30));
     setFuture([]);
     stateRef.current = { ...stateRef.current, spec: n };
@@ -587,18 +595,29 @@ export default function Studio() {
     notify(`${p.project.name} loaded.`);
   }
   async function importFile(
-    file: File | undefined,
+    picker: HTMLInputElement,
     kind: 'project' | 'image' | 'research',
   ) {
+    const file = picker.files?.[0];
     if (!file) return;
-    if (['image', 'project'].includes(kind)) {
+    picker.value = '';
+    if (kind === 'image' && spec.id === DEMO_PROJECT_ID) {
       notify('The presentation uses four fixed concepts.');
       return;
     }
     try {
+      setBackupError('');
       if (file.size > 6 * 1024 * 1024)
         throw new Error('Use a file smaller than 6 MB.');
-      if (kind === 'image') {
+      if (kind === 'project') {
+        const data = parseDemoBackup(await file.text());
+        if (picker.isConnected)
+          setDraftImport({
+            kind,
+            data,
+            title: `Open ${demoConcept(data.concept).name}?`,
+          });
+      } else if (kind === 'image') {
         if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type))
           throw new Error('Choose a PNG, JPEG or WebP image.');
         const data = await importedImage(file);
@@ -609,10 +628,6 @@ export default function Studio() {
         });
       } else {
         const data = JSON.parse(await file.text());
-        if (kind === 'project' && !validSpec(data))
-          throw new Error(
-            'This is not a valid Placeform specification. Dimensions, site geometry or schema are invalid.',
-          );
         if (
           kind === 'research' &&
           (data.projectId !== spec.id ||
@@ -640,7 +655,9 @@ export default function Studio() {
         setDraftImport({ kind, data, title: `Review ${file.name}` });
       }
     } catch (e) {
-      notify((e as Error).message);
+      if (!picker.isConnected) return;
+      if (kind === 'project') setBackupError((e as Error).message);
+      else notify((e as Error).message);
     }
   }
   function applyImport() {
@@ -658,13 +675,9 @@ export default function Studio() {
         'Concept image imported. Geometry remains a separate reviewable specification.',
       );
     } else if (draftImport.kind === 'project') {
-      const p = draftImport.data as BuildingSpec;
-      setSpec(p);
-      setCustomSources(p.evidence || []);
-      setPast([]);
-      setFuture([]);
-      setTab('model');
-      notify('Project imported and ready to review.');
+      commit(draftImport.data, 'Project backup opened.');
+      setWalk(false);
+      setTab('concepts');
     } else {
       const r = draftImport.data as { brief: string; sources: typeof sources };
       const ss = r.sources.map((s, i) => ({
@@ -1553,13 +1566,13 @@ export default function Studio() {
           </output>
         )}
         <Dialog
-          open={dialog !== null}
+          open={dialog !== null && !draftImport}
           onOpenChange={(open) => {
             if (!open) setDialog(null);
           }}
         >
           <DialogContent
-            finalFocus={dialogOpener}
+            finalFocus={draftImport ? false : dialogOpener}
             className={`studio-dialog ${dialog === 'history' ? 'wide-dialog' : ''}`}
           >
             <DialogTitle>
@@ -1735,6 +1748,34 @@ export default function Studio() {
                     <Download size={18} />
                   </button>
                 </div>
+                <input
+                  type="file"
+                  ref={projectPicker}
+                  accept=".json,application/json"
+                  hidden
+                  onChange={(event) => {
+                    const picker = event.currentTarget;
+                    void work('Reading project…', () =>
+                      importFile(picker, 'project'),
+                    );
+                  }}
+                />
+                <button
+                  className="outline-button"
+                  disabled={!ready || !!busy}
+                  onClick={() => projectPicker.current?.click()}
+                >
+                  <Upload size={16} /> Open project JSON
+                </button>
+                {backupError && (
+                  <p
+                    className="inline-warning"
+                    role="alert"
+                    ref={(alert) => alert?.scrollIntoView({ block: 'nearest' })}
+                  >
+                    {backupError}
+                  </p>
+                )}
               </>
             )}
             {dialog === 'settings' && (
@@ -1970,7 +2011,7 @@ export default function Studio() {
                     }
                     onChange={(e) =>
                       importFile(
-                        e.target.files?.[0],
+                        e.currentTarget,
                         handoffKind === 'assets' ? 'image' : 'research',
                       )
                     }
@@ -1986,12 +2027,26 @@ export default function Studio() {
             if (!open) setDraftImport(null);
           }}
         >
-          <DialogContent className="studio-dialog">
+          <DialogContent
+            className="studio-dialog"
+            finalFocus={dialog ? false : dialogOpener}
+          >
             <DialogTitle>{draftImport?.title || 'Review import'}</DialogTitle>
             <DialogDescription>
-              Review the proposed result before applying it to the project.
+              {backup
+                ? `${backup.name} · revision ${backup.revision} · ${viewNames[backup.view]} · ${backup.hour}:00 daylight`
+                : 'Review the proposed result before applying it to the project.'}
             </DialogDescription>
-            {draftImport?.kind === 'image' ? (
+            {backup ? (
+              <>
+                <img
+                  className="import-preview"
+                  src={conceptImage(backup, backup.concept)}
+                  alt={demoConcept(backup.concept).name}
+                />
+                <p>Your current design will stay in History.</p>
+              </>
+            ) : draftImport?.kind === 'image' ? (
               <img
                 className="import-preview"
                 src={draftImport.data as string}
@@ -2005,9 +2060,20 @@ export default function Studio() {
                 )}
               </pre>
             )}
-            <button className="accent-button" onClick={applyImport}>
-              Apply reviewed result <Check size={15} />
-            </button>
+            <div className="flex gap-3">
+              {backup && (
+                <button
+                  className="outline-button"
+                  onClick={() => setDraftImport(null)}
+                >
+                  Cancel
+                </button>
+              )}
+              <button className="accent-button" onClick={applyImport}>
+                {backup ? 'Open backup' : 'Apply reviewed result'}{' '}
+                <Check size={15} />
+              </button>
+            </div>
           </DialogContent>
         </Dialog>
       </main>
