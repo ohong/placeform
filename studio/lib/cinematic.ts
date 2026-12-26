@@ -49,7 +49,8 @@ export type VideoJob = {
   id: string;
   intentId?: string;
   projectId: string;
-  revision: number;
+  revision?: number;
+  specKey?: string;
   shot: string;
   status: string;
   prompt: string;
