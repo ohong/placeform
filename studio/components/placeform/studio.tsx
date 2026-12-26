@@ -3,6 +3,7 @@ import { filmReference } from '@/lib/cinematic';
 import {
   demoConcept,
   demoConcepts,
+  demoThumbnail,
   fixedDemoSpec,
   DEMO_PROJECT_ID,
   DEMO_STORAGE_KEY,
@@ -232,6 +233,7 @@ export default function Studio() {
   }, [commandsOpen]);
   const selected = spec.concept;
   const activeConcept = demoConcept(selected);
+  const activeThumbnail = demoThumbnail(selected);
   function openGeneration(_kind: GenerationRequest['kind'], _prompt = '') {
     notify(
       'Four prepared concepts are ready. Select a direction to explore its model.',
@@ -800,7 +802,7 @@ export default function Studio() {
                     key={d.id}
                   >
                     <div className="tile-preview">
-                      <img src={conceptImage(spec, d.id)} alt="" />
+                      <img src={demoThumbnail(d.id)} alt="" />
                     </div>
                     <span className="tile-letter">{d.id}</span>
                     <span>
@@ -812,9 +814,15 @@ export default function Studio() {
                 ))}
               </div>
               <div className="concept-layout">
-                <div className="image-stage">
+                <div
+                  className="image-stage"
+                  style={{ backgroundImage: `url(${activeThumbnail})` }}
+                >
+                  {/* The saved concept may differ from the server's default. */}
                   <img
-                    src={conceptImage(spec, selected)}
+                    key={selected}
+                    fetchPriority="high"
+                    src={ready ? conceptImage(spec, selected) : activeThumbnail}
                     alt={`${activeConcept.name}, a speculative data-center exterior concept`}
                   />
                 </div>
