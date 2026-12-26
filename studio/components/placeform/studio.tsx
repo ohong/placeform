@@ -1,6 +1,7 @@
 'use client';
 import { filmReference } from '@/lib/cinematic';
 import {
+  demoConcept,
   demoConcepts,
   fixedDemoSpec,
   DEMO_STORAGE_KEY,
@@ -150,7 +151,6 @@ export default function Studio() {
     [past, setPast] = useState<BuildingSpec[]>([]),
     [future, setFuture] = useState<BuildingSpec[]>([]),
     [tab, setTab] = useState('concepts'),
-    [selected, setSelected] = useState<ConceptId>('A'),
     [element, setElement] = useState<Feature>(),
     [ready, setReady] = useState(false),
     [saveState, setSaveState] = useState('Saved locally'),
@@ -224,17 +224,12 @@ export default function Studio() {
   useEffect(() => {
     if (commandsOpen) input.current?.focus();
   }, [commandsOpen]);
-  const projectConcepts = demoConcepts;
-  const c = projectConcepts.find((c) => c.id === selected)!,
-    activeConcept = projectConcepts.find((c) => c.id === spec.concept)!;
+  const selected = spec.concept;
+  const activeConcept = demoConcept(selected);
   function openGeneration(_kind: GenerationRequest['kind'], _prompt = '') {
     notify(
       'Four prepared concepts are ready. Select a direction to explore its model.',
     );
-  }
-  function developSelected() {
-    commit(fixedDemoSpec(spec, selected));
-    setTab('model');
   }
   function notify(text: string) {
     setMessage(text);
@@ -258,7 +253,6 @@ export default function Studio() {
         if (active) {
           setSpec(fixedDemoSpec(active.project));
           setCustomSources(active.project.evidence || []);
-          setSelected(active.project.reviewedConcept || active.project.concept);
           setPast((active.past || []).filter(validSpec).slice(-30));
           setFuture((active.future || []).filter(validSpec).slice(-30));
         }
@@ -384,7 +378,6 @@ export default function Studio() {
       setFuture([clone(current), ...f]);
       setSpec(p[p.length - 1]);
       setPast(p.slice(0, -1));
-      setSelected(p[p.length - 1].concept);
       notify('Previous design restored.');
     } else {
       if (!f.length) {
@@ -394,7 +387,6 @@ export default function Studio() {
       setPast([...p, clone(current)]);
       setSpec(f[0]);
       setFuture(f.slice(1));
-      setSelected(f[0].concept);
       notify('Design change reapplied.');
     }
   }
@@ -412,7 +404,6 @@ export default function Studio() {
     if (result.history) history(result.history);
     else if (result.spec) {
       commit(result.spec);
-      setSelected(result.spec.concept);
       if (
         a.type === 'view' ||
         (a.type === 'set' && a.parameter !== 'hour') ||
@@ -568,7 +559,6 @@ export default function Studio() {
     setSpec(fixedDemoSpec(n));
     setPast([]);
     setFuture([]);
-    setSelected('A');
     setCustomSources([]);
     setTab('place');
     setDialog(null);
@@ -580,7 +570,6 @@ export default function Studio() {
   function loadProject(p: SavedState) {
     setSpec(fixedDemoSpec(p.project));
     setCustomSources(p.project.evidence || []);
-    setSelected(p.project.reviewedConcept || p.project.concept);
     setPast(p.past || []);
     setFuture(p.future || []);
     try {
@@ -672,7 +661,6 @@ export default function Studio() {
       const p = draftImport.data as BuildingSpec;
       setSpec(p);
       setCustomSources(p.evidence || []);
-      setSelected(p.concept);
       setPast([]);
       setFuture([]);
       setTab('model');
@@ -791,14 +779,11 @@ export default function Studio() {
                 <p>Four directions for {spec.site.name.split(',')[0]}.</p>
               </div>
               <div className="concept-strip">
-                {projectConcepts.map((d) => (
+                {demoConcepts.map((d) => (
                   <button
                     className={`concept-tile ${selected === d.id ? 'selected' : ''}`}
                     aria-pressed={selected === d.id}
-                    onClick={() => {
-                      setSelected(d.id);
-                      commit(fixedDemoSpec(spec, d.id));
-                    }}
+                    onClick={() => commit(fixedDemoSpec(spec, d.id))}
                     key={d.id}
                   >
                     <div className="tile-preview">
@@ -817,32 +802,35 @@ export default function Studio() {
                 <div className="image-stage">
                   <img
                     src={conceptImage(spec, selected)}
-                    alt={`${c.name}, a speculative data-center exterior concept`}
+                    alt={`${activeConcept.name}, a speculative data-center exterior concept`}
                   />
                 </div>
                 <aside className="concept-info">
                   <div className="section-kicker">
-                    Concept {c.id}
+                    Concept {activeConcept.id}
                     <span className="pill">Selected</span>
                   </div>
-                  <h2>{c.name}</h2>
-                  <p>{c.description}</p>
-                  <button className="accent-button" onClick={developSelected}>
+                  <h2>{activeConcept.name}</h2>
+                  <p>{activeConcept.description}</p>
+                  <button
+                    className="accent-button"
+                    onClick={() => setTab('model')}
+                  >
                     View in 3D <ArrowRight size={17} />
                   </button>
                   <h3 className="inspector-label">Materials</h3>
                   <div className="material-palette">
-                    {c.colors.map((color, i) => (
+                    {activeConcept.colors.map((color, i) => (
                       <div key={color}>
                         <span style={{ background: color }} />
-                        <small>{c.materials[i]}</small>
+                        <small>{activeConcept.materials[i]}</small>
                       </div>
                     ))}
                   </div>
                   <details className="context-details">
                     <summary>Context & limitations</summary>
-                    <p>{c.inspiration}</p>
-                    <p>{c.tradeoff}</p>
+                    <p>{activeConcept.inspiration}</p>
+                    <p>{activeConcept.tradeoff}</p>
                     <button
                       className="text-link"
                       onClick={() => setTab('place')}
@@ -1242,11 +1230,10 @@ export default function Studio() {
                       value={spec.concept}
                       onChange={(e) => {
                         const id = e.target.value as ConceptId;
-                        setSelected(id);
                         commit(fixedDemoSpec(spec, id));
                       }}
                     >
-                      {projectConcepts.map((direction) => (
+                      {demoConcepts.map((direction) => (
                         <option key={direction.id} value={direction.id}>
                           {direction.id} · {direction.name}
                         </option>
@@ -1441,7 +1428,7 @@ export default function Studio() {
               <FilmPanel
                 key={spec.id}
                 spec={spec}
-                reference={filmReference(spec, selected, c.name)}
+                reference={filmReference(spec, selected, activeConcept.name)}
                 modelToolsVisible={filmModelVisible}
                 onToggleModelTools={() => {
                   setSceneMounted(true);
@@ -1650,7 +1637,6 @@ export default function Studio() {
                       setSpec(fixedDemoSpec(n));
                       setPast([]);
                       setFuture([]);
-                      setSelected('A');
                       setTab('place');
                       setDialog(null);
                     }}
