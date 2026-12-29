@@ -8,9 +8,9 @@ import {
 } from '@/components/ui/native-select';
 import { Progress } from '@/components/ui/progress';
 import { filmShots, type SceneAPI } from './scene';
-import type { BuildingSpec } from '@/lib/spec';
+import { validSpec, type BuildingSpec } from '@/lib/spec';
 import { createZip, download } from '@/lib/download';
-import { saveMedia, loadMedia } from '@/lib/media-store';
+import { saveMedia, loadMedia, stageMedia } from '@/lib/media-store';
 import { videoReadiness, type VideoCatalog } from '@/lib/video-readiness';
 import {
   cinematicPrompt,
@@ -34,6 +34,24 @@ import {
   VideoRequestError,
 } from '@/lib/video-client';
 export type { VideoJob } from '@/lib/cinematic';
+
+async function savedTaskSpec(job: VideoJob) {
+  if (!job.specKey) return;
+  try {
+    const blob = await loadMedia(job.specKey);
+    if (!blob) return;
+    const spec: unknown = JSON.parse(await blob.text());
+    if (
+      validSpec(spec) &&
+      spec.id === job.projectId &&
+      spec.revision === job.revision &&
+      spec.concept === job.concept
+    )
+      return spec;
+  } catch {
+    // A missing or damaged design must not prevent reuse of the saved frames.
+  }
+}
 
 function CompletedFilm({
   job,
@@ -146,7 +164,12 @@ export default function FilmPanel({
     [firstURL, setFirstURL] = useState(reference.image),
     [lastURL, setLastURL] = useState(''),
     [referenceLabel, setReferenceLabel] = useState(reference.label),
-    [referenceConcept, setReferenceConcept] = useState(reference.concept),
+    [frames, setFrames] = useState<{
+      first: Blob;
+      last?: Blob;
+      spec?: BuildingSpec;
+      job?: VideoJob;
+    }>(),
     [selectedShot, setSelectedShot] = useState(0),
     [preview, setPreview] = useState(''),
     [recordingExtension, setRecordingExtension] = useState('webm'),
@@ -163,9 +186,7 @@ export default function FilmPanel({
     [actionError, setActionError] = useState(''),
     [featuredId, setFeaturedId] = useState<string | null>(null);
   const jobsRef = useRef<VideoJob[]>([]),
-    locked = useRef(false),
-    frames = useRef<{ first: Blob; last?: Blob } | null>(null),
-    sourceRevision = useRef(spec.revision);
+    locked = useRef(false);
   const persist = useCallback((update: (current: VideoJob[]) => VideoJob[]) => {
     const next = update(readSavedJobs(localStorage.getItem(JOBS_KEY)));
     // Commit synchronously before any paid request. A failed write must stop submission.
@@ -205,10 +226,8 @@ export default function FilmPanel({
     setSource('concept');
     setFirstURL(reference.image);
     setLastURL('');
-    frames.current = null;
+    setFrames(undefined);
     setReferenceLabel(reference.label);
-    setReferenceConcept(reference.concept);
-    sourceRevision.current = spec.revision;
     setReferenceError('');
     setPreview('');
     setFeaturedId(null);
@@ -369,6 +388,9 @@ export default function FilmPanel({
       setBusy('');
     }
   }
+  // History numbers can repeat across tabs. Only a fresh image uses the live design.
+  const taskSpec = frames ? frames.spec : spec;
+  const restoredJob = frames?.job;
   const price = catalog?.model?.pricing.find((p) => p.resolution === '768p'),
     readiness = videoReadiness(catalog),
     issue = referenceIssue(firstURL) || referenceError,
@@ -387,13 +409,11 @@ export default function FilmPanel({
   function updateSettings(nextSeconds: number, nextMove: CameraMove) {
     setSeconds(nextSeconds);
     setMove(nextMove);
-    setPrompt(cinematicPrompt(nextSeconds, nextMove, !!frames.current?.last));
+    setPrompt(cinematicPrompt(nextSeconds, nextMove, !!frames?.last));
   }
   async function selectConceptReference() {
-    frames.current = null;
-    sourceRevision.current = spec.revision;
+    setFrames(undefined);
     setSource('concept');
-    setReferenceConcept(reference.concept);
     setReferenceLabel(reference.label);
     setFirstURL(reference.image);
     setLastURL('');
@@ -404,10 +424,8 @@ export default function FilmPanel({
   async function prepare() {
     if (!api) throw new Error('Open the model and wait for it to load.');
     const captured = await api.frames(shot);
-    frames.current = captured;
-    sourceRevision.current = spec.revision;
+    setFrames({ ...captured, spec });
     setSource('model');
-    setReferenceConcept(spec.concept);
     setReferenceLabel(`Model · ${shot.name}`);
     setFirstURL(URL.createObjectURL(captured.first));
     setLastURL(URL.createObjectURL(captured.last));
@@ -427,7 +445,9 @@ export default function FilmPanel({
       throw new Error(
         'Check the unresolved submission in job history before generating again.',
       );
-    let snapshotFrames = frames.current;
+    const sourceJob = original ?? restoredJob;
+    const design = frames?.spec ?? spec;
+    let snapshotFrames = frames;
     if (original) {
       if (!original.firstKey)
         throw new Error(
@@ -445,14 +465,15 @@ export default function FilmPanel({
     const snapshot: VideoJob = {
       id: intentId,
       intentId,
-      projectId: spec.id,
-      revision: original?.revision ?? sourceRevision.current,
+      projectId: sourceJob ? sourceJob.projectId : design.id,
+      revision: sourceJob ? sourceJob.revision : design.revision,
+      concept: sourceJob ? sourceJob.concept : design.concept,
+      specKey: sourceJob ? sourceJob.specKey : `${intentId}:spec`,
       shot: original?.shot ?? (source === 'model' ? shot.id : move),
       status: 'preparing',
       prompt: original?.prompt ?? prompt,
       seconds: original?.seconds ?? seconds,
       createdAt: new Date().toISOString(),
-      concept: original?.concept ?? referenceConcept,
       referenceLabel: original?.referenceLabel ?? referenceLabel,
       move: original?.move ?? move,
       source: original?.source ?? source,
@@ -462,15 +483,28 @@ export default function FilmPanel({
     // Resolve immutable bytes before upload; never look up the current selection again.
     const first = snapshotFrames?.first || (await imageForFilm(firstURL)),
       last = snapshotFrames?.last;
+    const media: [string, Blob][] = [[snapshot.firstKey!, first]];
+    if (last) media.push([snapshot.lastKey!, last]);
+    if (!sourceJob)
+      media.push([
+        snapshot.specKey!,
+        new Blob([JSON.stringify(design)], { type: 'application/json' }),
+      ]);
+    let discard;
     try {
-      await saveMedia(snapshot.firstKey!, first);
-      if (last) await saveMedia(snapshot.lastKey!, last);
+      discard = await stageMedia(media);
     } catch {
       throw new Error(
         'This browser could not save the reference. Free storage space before generating.',
       );
     }
-    persist((current) => [snapshot, ...current]);
+    try {
+      persist((current) => [snapshot, ...current]);
+    } catch (error) {
+      // History lives in localStorage, outside the media transaction.
+      await discard();
+      throw error;
+    }
     let submitted = false;
     try {
       const result = await submitCinematic(
@@ -549,12 +583,10 @@ export default function FilmPanel({
       throw new Error(
         'The original reference is no longer saved in this browser. Choose the image again.',
       );
-    frames.current = { first, last };
-    sourceRevision.current = job.revision;
+    setFrames({ first, last, job, spec: await savedTaskSpec(job) });
     setFirstURL(URL.createObjectURL(first));
     setLastURL(last ? URL.createObjectURL(last) : '');
     setReferenceLabel(job.referenceLabel || job.shot);
-    setReferenceConcept(job.concept || reference.concept);
     setSource(job.source || 'concept');
     setMove(job.move || 'push-in');
     setSeconds(job.seconds);
@@ -580,21 +612,20 @@ export default function FilmPanel({
     setPreview(URL.createObjectURL(clip));
   }
   async function exportTask() {
-    const captured = frames.current;
-    const revision = sourceRevision.current;
+    if (!taskSpec) return;
     const [zip, first] = await Promise.all([
       createZip(),
-      captured?.first || imageForFilm(firstURL),
+      frames?.first || imageForFilm(firstURL),
     ]);
     zip.file('first-frame.png', first);
-    if (captured?.last) zip.file('last-frame.png', captured.last);
+    if (frames?.last) zip.file('last-frame.png', frames.last);
     zip.file(
       'shot.json',
       JSON.stringify(
         {
-          projectId: spec.id,
-          concept: referenceConcept,
-          revision,
+          projectId: taskSpec.id,
+          concept: taskSpec.concept,
+          revision: taskSpec.revision,
           referenceLabel,
           source,
           prompt,
@@ -608,7 +639,7 @@ export default function FilmPanel({
         2,
       ),
     );
-    zip.file('building-specification.json', JSON.stringify(spec, null, 2));
+    zip.file('building-specification.json', JSON.stringify(taskSpec, null, 2));
     download(
       await zip.generateAsync({ type: 'blob' }),
       'placeform-cinematic-task.zip',
@@ -640,7 +671,12 @@ export default function FilmPanel({
             />
             <figcaption>
               {referenceLabel} ·{' '}
-              {source === 'concept' ? 'SELECTED IMAGE' : 'FIRST FRAME'}
+              {restoredJob
+                ? 'SAVED REFERENCE'
+                : source === 'concept'
+                  ? 'SELECTED IMAGE'
+                  : 'FIRST FRAME'}
+              {restoredJob?.revision != null && ` · R${restoredJob.revision}`}
             </figcaption>
           </figure>
           {lastURL && (
@@ -682,8 +718,8 @@ export default function FilmPanel({
             <div className="job" key={job.id}>
               <div>
                 <strong>
-                  {job.referenceLabel || job.shot} · {job.seconds}s · r
-                  {job.revision}
+                  {job.referenceLabel || job.shot} · {job.seconds}s
+                  {job.revision != null && ` · r${job.revision}`}
                 </strong>
                 <output className="job-status">
                   {job.status.replaceAll('_', ' ').replaceAll('-', ' ')}
@@ -883,7 +919,7 @@ export default function FilmPanel({
             className="outline-button"
             disabled={!!busy}
             onClick={() =>
-              setPrompt(cinematicPrompt(seconds, move, !!frames.current?.last))
+              setPrompt(cinematicPrompt(seconds, move, !!frames?.last))
             }
           >
             Reset cinematic prompt
@@ -949,9 +985,15 @@ export default function FilmPanel({
           >
             <Film size={15} /> Record model clip
           </button>
+          {!taskSpec && (
+            <p className="inline-warning" role="alert">
+              The original revision is unavailable. Use the selected concept
+              image or new model frames to export a video task.
+            </p>
+          )}
           <button
             className="outline-button"
-            disabled={!!busy || !!issue}
+            disabled={!!busy || !!issue || !taskSpec}
             onClick={() =>
               void guarded('Exporting cinematic task…', exportTask)
             }
