@@ -3,6 +3,7 @@ import tailwindcss from '@tailwindcss/postcss';
 import vinext from 'vinext';
 import { defineConfig } from 'vite';
 import hostingConfig from './.openai/hosting.json';
+import { conceptThumbnails } from './server/concept-thumbnails';
 import { localCodex } from './server/local-codex';
 
 const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
@@ -51,6 +52,7 @@ export default defineConfig(async () => {
       ? { watch: { useFsEvents: false, usePolling: true } }
       : undefined,
     plugins: [
+      await conceptThumbnails(),
       localCodex(),
       vinext(),
       sites(),
