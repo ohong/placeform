@@ -1,5 +1,6 @@
 import type { BuildingSpec, ConceptId } from './spec';
 
+export const DEMO_PROJECT_ID = 'presidio-hackathon-v1';
 export const DEMO_STORAGE_KEY = 'placeform-hackathon-v1';
 export const demoConcepts = [
   {
@@ -77,7 +78,7 @@ export function fixedDemoSpec(
 ): BuildingSpec {
   return {
     ...s,
-    id: 'presidio-hackathon-v1',
+    id: DEMO_PROJECT_ID,
     name: 'Presidio Exchange',
     demoContext: 'presidio',
     boundaryConfirmed: true,
