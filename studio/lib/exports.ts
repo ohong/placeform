@@ -1,16 +1,17 @@
 import { demoConcept } from './demo-catalog';
-import JSZip from 'jszip';
-import { jsPDF } from 'jspdf';
-import 'svg2pdf.js';
 import { drawingSVG, sheets, type SheetId } from './drawings';
 import { type BuildingSpec } from './spec';
 import { sources, impacts } from './research';
-import { download } from './download';
+import { createZip, download } from './download';
 import type { SceneAPI } from '@/components/placeform/scene';
 export async function drawingPDF(
   spec: BuildingSpec,
   ids: SheetId[] = sheets.map((s) => s.id),
 ) {
+  const [{ jsPDF }, { svg2pdf }] = await Promise.all([
+    import('jspdf'),
+    import('svg2pdf.js'),
+  ]);
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a3' });
   for (let i = 0; i < ids.length; i++) {
     if (i) pdf.addPage('a3', 'landscape');
@@ -18,7 +19,7 @@ export async function drawingPDF(
       drawingSVG(spec, ids[i]),
       'image/svg+xml',
     ).documentElement;
-    await pdf.svg(svg as unknown as SVGElement, {
+    await svg2pdf(svg, pdf, {
       x: 0,
       y: 0,
       width: 420,
@@ -32,7 +33,12 @@ export async function reviewPackage(
   scene: SceneAPI | undefined,
   onProgress: (s: string) => void,
 ) {
-  const zip = new JSZip();
+  const [zip, reference] = await Promise.all([
+    createZip(),
+    fetch(demoConcept(spec.concept).image),
+  ]);
+  if (!reference.ok)
+    throw new Error('The concept reference could not be loaded.');
   for (const [id, data] of Object.entries(spec.assets)) {
     if (!data) continue;
     const match = data.match(/^data:image\/(png|jpeg|webp);base64,(.+)$/);
@@ -41,9 +47,6 @@ export async function reviewPackage(
   }
   zip.file('building-specification.json', JSON.stringify(spec, null, 2));
   zip.file('site-boundary.geojson', JSON.stringify(spec.site.polygon, null, 2));
-  const reference = await fetch(demoConcept(spec.concept).image);
-  if (!reference.ok)
-    throw new Error('The concept reference could not be loaded.');
   zip.file(`concepts/${spec.concept}-reference.png`, await reference.blob());
   const projectSources = spec.researchReady
     ? spec.evidence || (spec.id === 'central-eastside' ? sources : [])
@@ -94,7 +97,7 @@ export async function taskPackage(
   kind: 'research' | 'assets',
   scene?: SceneAPI,
 ) {
-  const zip = new JSZip();
+  const zip = await createZip();
   zip.file('specification.json', JSON.stringify(spec, null, 2));
   const task = {
     taskId: crypto.randomUUID(),

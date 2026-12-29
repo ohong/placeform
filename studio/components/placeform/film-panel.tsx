@@ -2,7 +2,6 @@
 // Native images and video support browser-local media and private provider content.
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { Play, Download, ArrowUpRight, RefreshCw, Film } from 'lucide-react';
-import JSZip from 'jszip';
 import {
   NativeSelect,
   NativeSelectOption,
@@ -10,7 +9,7 @@ import {
 import { Progress } from '@/components/ui/progress';
 import { filmShots, type SceneAPI } from './scene';
 import type { BuildingSpec } from '@/lib/spec';
-import { download } from '@/lib/download';
+import { createZip, download } from '@/lib/download';
 import { saveMedia, loadMedia } from '@/lib/media-store';
 import { videoReadiness, type VideoCatalog } from '@/lib/video-readiness';
 import {
@@ -581,17 +580,21 @@ export default function FilmPanel({
     setPreview(URL.createObjectURL(clip));
   }
   async function exportTask() {
-    const zip = new JSZip(),
-      first = frames.current?.first || (await imageForFilm(firstURL));
+    const captured = frames.current;
+    const revision = sourceRevision.current;
+    const [zip, first] = await Promise.all([
+      createZip(),
+      captured?.first || imageForFilm(firstURL),
+    ]);
     zip.file('first-frame.png', first);
-    if (frames.current?.last) zip.file('last-frame.png', frames.current.last);
+    if (captured?.last) zip.file('last-frame.png', captured.last);
     zip.file(
       'shot.json',
       JSON.stringify(
         {
           projectId: spec.id,
           concept: referenceConcept,
-          revision: sourceRevision.current,
+          revision,
           referenceLabel,
           source,
           prompt,
